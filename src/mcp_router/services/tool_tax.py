@@ -71,15 +71,43 @@ ROUTER_SURFACE_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "call_server_tool",
-        "description": "Call a tool on a downstream MCP server.",
+        "description": "Call a tool on a downstream MCP server. Large results are capped "
+        "(50 KiB / 2000 lines) and spilled to a call artifact readable via read_call_artifact.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "server_name": {"type": "string"},
                 "tool_name": {"type": "string"},
                 "arguments": {"type": ["object", "null"]},
+                "max_bytes": {"type": ["integer", "null"]},
+                "max_lines": {"type": ["integer", "null"]},
+                "full_output": {"type": "boolean", "default": False},
             },
             "required": ["server_name", "tool_name"],
+        },
+    },
+    {
+        "name": "read_call_artifact",
+        "description": "Read a spilled call artifact (full output of a guarded call), "
+        "paged by offset/limit or by grep.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {"type": "string"},
+                "offset": {"type": "integer", "default": 0},
+                "max_lines": {"type": "integer", "default": 500},
+                "max_bytes": {"type": "integer", "default": 51200},
+                "grep": {"type": ["string", "null"]},
+            },
+            "required": ["artifact_id"],
+        },
+    },
+    {
+        "name": "list_call_artifacts",
+        "description": "List spilled call artifacts (newest first).",
+        "input_schema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 20}},
         },
     },
     {

@@ -49,14 +49,27 @@ downstream reply cannot inflate the agent context:
 
 1. Measure extracted `result.text` (or serialized `result`) against
    `OUTPUT_GUARD_MAX_BYTES` (default **50 KiB**) and
-   `OUTPUT_GUARD_MAX_LINES` (default **2000**).
-2. If over limit: write the **full** call JSON under
-   `data/call_artifacts/{call_id}.json` (or `OUTPUT_GUARD_DIR`), replace
-   `result` with a head preview + truncation notice, and set
-   `output_guard` (`truncated`, `full_output_path`, `artifact_id`, sizes).
-3. Typed remediation envelopes (`failure_kind`, …) are **not** truncated —
+   `OUTPUT_GUARD_MAX_LINES` (default **2000**). Per-call
+   `call_server_tool(max_bytes=…, max_lines=…)` overrides the caps (clamped to
+   `OUTPUT_GUARD_MAX_BYTES_CEILING` / `OUTPUT_GUARD_MAX_LINES_CEILING`; clamping
+   is reported in `output_guard.clamped` + `budget_warnings`).
+2. If over limit: write the **pretty-printed full** call JSON under
+   `data/call_artifacts/{call_id}.json` (or `OUTPUT_GUARD_DIR`) and replace
+   `result` with a machine-readable truncation marker:
+   - downstream text was JSON → the inline payload is itself **valid JSON**:
+     `{"mcp_router_output_guard": {...}, "partial_payload": "<head>"}`;
+   - plain text → head preview + explicit notice;
+   - both: `result.truncated` / `result.partial` / `result.truncation` and
+     envelope `output_guard` (`truncated`, `artifact_id`, `full_output_path`,
+     `original_bytes`, `original_text_bytes`, `returned_bytes`, `read_with`).
+   `full_output=true` spills and inlines only the marker.
+3. Full result access: `read_call_artifact(artifact_id, offset, max_lines,
+   max_bytes, grep)` — byte/line safe paging with `has_more` / `next_offset`, plus
+   `list_call_artifacts()`. The spill path is on the router host, so the tool is
+   the supported route; `docker-compose.yml` also mounts `./data:/app/data`.
+4. Typed remediation envelopes (`failure_kind`, …) are **not** truncated —
    they stay short and actionable.
-4. Rollback: `OUTPUT_GUARD_ENABLED=false`.
+5. Rollback: `OUTPUT_GUARD_ENABLED=false`.
 
 See ADR 0001 and `services/output_guard.py`.
 
