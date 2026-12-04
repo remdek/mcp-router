@@ -11,7 +11,9 @@ Instead of loading every downstream tool into the agent context, the client sees
 | `search_tools` | Hybrid search over indexed tools (RU/EN); schemas gated by strong-match floor |
 | `get_tool_schema` | Full schema for one `server` + `tool` (schema-on-demand lookup) |
 | `search_servers` | Search registered downstream **servers** |
-| `call_server_tool` | Proxy `tools/call` to a named server |
+| `call_server_tool` | Proxy `tools/call` to a named server; `max_bytes` / `max_lines` / `full_output` control the inline output cap |
+| `read_call_artifact` | Page/grep the spilled full result of a truncated call |
+| `list_call_artifacts` | Enumerate spilled call artifacts (newest first) |
 | `get_router_status` | Index / embeddings / downstream probe snapshot |
 | `feedback` / `review` | Local quality intake (no downstream call) |
 
@@ -115,7 +117,7 @@ Import direction is enforced by import-linter (`make lint-imports`). Details: `d
 4. Merge with **RRF** (agent-visible). Optional `SHADOW_RANKER` logs weighted merge only.
 5. Apply health quarantine / failure backoff / strict filter; if both channels empty → keyword fallback on live `tools/list` cache.
 6. Client calls `call_server_tool(server_name, tool_name, arguments)` → optional invoke policy + strict gate → `ServerManager` proxies unchanged args.
-7. Large call bodies are truncated by the output guard (ADR Layer C); full JSON spills to `data/call_artifacts/`.
+7. Large call bodies are capped by the output guard (ADR Layer C): the inline payload becomes a valid-JSON truncation marker, the full JSON spills to `data/call_artifacts/`, and it is readable via `read_call_artifact` (offset/limit/grep) / `list_call_artifacts` (WOR-2028).
 
 See `docs/context/search.md` and `docs/context/proxy-call.md`.
 
