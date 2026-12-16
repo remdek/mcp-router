@@ -73,6 +73,27 @@ Unset `lifecycle` on existing LAN registries is unchanged (oneshot / browser
 allowlist). Health probes share the stdio pool lock and never tear a live
 keep-alive process — see `proxy-call.md`.
 
+## Timeouts (HTTP and stdio transports)
+
+`timeout` (seconds) is the per-request ceiling. It defaults to `120` for HTTP
+and to the transport default for stdio. HTTP transports apply it to
+`tools/call` as well as session initialization, so a stalled downstream fails
+with `Downstream MCP timeout after <N>s for ...` (`failure_kind=timeout`) instead
+of waiting indefinitely. A timeout is fail-fast: the transport does not retry it
+as a stale-session reconnect.
+
+Optional `tool_timeouts` maps a tool name to its own ceiling, e.g. keep a slow
+`retain` under a long server timeout while making `recall` fail fast:
+
+```json
+"hindsight": {
+  "type": "http",
+  "url": "http://hindsight:8888/mcp/",
+  "timeout": 300,
+  "tool_timeouts": {"recall": 45}
+}
+```
+
 ## Hot reload (U7)
 
 With `REGISTRY_HOT_RELOAD=true` (default), `RegistryHotReloader` polls
