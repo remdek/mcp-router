@@ -21,10 +21,27 @@ class HttpTransport(BaseTransport):
         self._client: httpx.AsyncClient | None = None
         self._session_id: str | None = None
         self._initialized = False
+        # WOR-2232: honour registry timeout instead of the old hardcoded 120s,
+        # and allow per-tool fail-fast limits via config["tool_timeouts"].
+        self.timeout = float(config.get("timeout") or 120.0)
+        raw_tool_timeouts = config.get("tool_timeouts")
+        self.tool_timeouts: dict[str, float] = (
+            {str(k): float(v) for k, v in raw_tool_timeouts.items()}
+            if isinstance(raw_tool_timeouts, dict)
+            else {}
+        )
         if not self.url:
             raise ValueError("HTTP transport requires 'url' in config")
         if self.url.endswith("/sse"):
             raise ValueError("Use SseTransport for /sse URLs")
+
+    def _timeout_for(self, request: dict[str, Any]) -> float:
+        if request.get("method") == "tools/call":
+            params = request.get("params")
+            tool = str(params.get("name") or "") if isinstance(params, dict) else ""
+            if tool in self.tool_timeouts:
+                return self.tool_timeouts[tool]
+        return self.timeout
 
     async def connect(self) -> None:
         if self._connected and self._client is not None:
@@ -33,7 +50,7 @@ class HttpTransport(BaseTransport):
             await self._client.aclose()
             self._client = None
         self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(120.0, connect=15.0), follow_redirects=True
+            timeout=httpx.Timeout(self.timeout, connect=15.0), follow_redirects=True
         )
         self._connected = True
 
@@ -55,8 +72,19 @@ class HttpTransport(BaseTransport):
 
         headers = self._build_headers()
         assert self._client and self.url
+        request_timeout = self._timeout_for(request)
+        http_timeout = httpx.Timeout(request_timeout, connect=15.0)
         try:
-            response = await self._client.post(self.url, json=request, headers=headers)
+            response = await self._client.post(
+                self.url, json=request, headers=headers, timeout=http_timeout
+            )
+        except httpx.TimeoutException as exc:
+            params = request.get("params")
+            tool = str(params.get("name") or "") if isinstance(params, dict) else ""
+            label = f"tool '{tool}'" if method == "tools/call" and tool else method
+            raise RuntimeError(
+                f"Downstream MCP timeout after {request_timeout:g}s for {label}"
+            ) from exc
         except httpx.TransportError as exc:
             if allow_session_retry and method not in {"initialize", "notifications/initialized"}:
                 logger.warning(
@@ -120,7 +148,12 @@ class HttpTransport(BaseTransport):
         }
         headers = self._build_headers()
         assert self._client and self.url
-        response = await self._client.post(self.url, json=init_request, headers=headers)
+        response = await self._client.post(
+            self.url,
+            json=init_request,
+            headers=headers,
+            timeout=httpx.Timeout(self.timeout, connect=15.0),
+        )
         response.raise_for_status()
 
         session_id = response.headers.get("mcp-session-id") or response.headers.get(
@@ -135,7 +168,12 @@ class HttpTransport(BaseTransport):
             "params": {},
         }
         headers = self._build_headers()
-        await self._client.post(self.url, json=initialized, headers=headers)
+        await self._client.post(
+            self.url,
+            json=initialized,
+            headers=headers,
+            timeout=httpx.Timeout(self.timeout, connect=15.0),
+        )
         self._initialized = True
 
     def _build_headers(self) -> dict[str, str]:
