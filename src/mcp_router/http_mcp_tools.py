@@ -27,7 +27,16 @@ from mcp_router.services.health_quarantine import (
     is_server_quarantined,
     probe_errors,
 )
-from mcp_router.services.output_guard import apply_output_guard, default_artifacts_dir
+from mcp_router.services.output_guard import (
+    DEFAULT_ARTIFACT_LIST_LIMIT,
+    DEFAULT_ARTIFACT_MAX_BYTES,
+    DEFAULT_ARTIFACT_MAX_LINES,
+    apply_output_guard,
+    default_artifacts_dir,
+    list_artifacts,
+    read_artifact,
+    resolve_budget,
+)
 from mcp_router.services.responses import (
     assess_search_confidence,
     classify_failure_kind,
@@ -38,6 +47,14 @@ from mcp_router.services.responses import (
 from mcp_router.services.schema_budget import apply_schema_on_demand
 from mcp_router.services.server_search import search_servers as search_registered_servers
 from mcp_router.services.strict_policy import get_surface
+
+
+def output_guard_artifacts_dir(settings: Any, index_db_path: Path) -> Path:
+    """Where spilled call artifacts live (``OUTPUT_GUARD_DIR`` or next to the index)."""
+    configured = str(getattr(settings, "output_guard_dir", "") or "")
+    if configured.strip():
+        return Path(configured).expanduser()
+    return default_artifacts_dir(index_db_path)
 
 
 def register_mcp_tools(mcp: FastMCP) -> None:
@@ -243,13 +260,54 @@ def register_mcp_tools(mcp: FastMCP) -> None:
         server_name: str,
         tool_name: str,
         arguments: dict[str, Any] | None = None,
+        max_bytes: int | None = None,
+        max_lines: int | None = None,
+        full_output: bool = False,
     ) -> str:
-        """Call a tool on a downstream MCP server."""
+        """Call a tool on a downstream MCP server.
+
+        Large results are capped so one huge reply cannot flood the agent
+        context: the inline preview is limited to ``OUTPUT_GUARD_MAX_BYTES``
+        (default 51200 B) and ``OUTPUT_GUARD_MAX_LINES`` (default 2000). When a
+        result exceeds that, the full JSON is spilled to a call artifact, the
+        inline payload is replaced by a machine-readable truncation marker
+        (``result.truncated`` / ``result.truncation`` and envelope
+        ``output_guard``), and the full result stays readable via
+        ``read_call_artifact(artifact_id=..., offset=..., max_lines=..., grep=...)``
+        (``list_call_artifacts()`` enumerates artifacts).
+
+        ``max_bytes`` / ``max_lines`` override the caps for this call (raising up
+        to the router ceiling, clamping is reported in ``output_guard.clamped``);
+        ``full_output=true`` spills the result and inlines only the marker.
+        """
         from mcp_router import http_server as hs
 
         state = hs.state
         args = arguments or {}
         call_id = state.search_telemetry.log_call_audit(server_name, tool_name, ok=None)
+        try:
+            resolve_budget(
+                max_bytes=state.settings.output_guard_max_bytes,
+                max_lines=state.settings.output_guard_max_lines,
+                requested_max_bytes=max_bytes,
+                requested_max_lines=max_lines,
+                max_bytes_ceiling=state.settings.output_guard_max_bytes_ceiling,
+                max_lines_ceiling=state.settings.output_guard_max_lines_ceiling,
+            )
+        except ValueError as exc:
+            # Explicit refusal beats silently ignoring an out-of-range override.
+            return json.dumps(
+                {
+                    **remediation_error(
+                        "invalid_arguments",
+                        error=str(exc),
+                        server_name=server_name,
+                        tool_name=tool_name,
+                    ),
+                    "call_id": call_id,
+                },
+                ensure_ascii=False,
+            )
         schema = hs._lookup_tool_schema(server_name, tool_name)
         verdict = state.invoke_policy.check(server_name, tool_name, tool_schema=schema)
         if not verdict.allowed:
@@ -344,11 +402,7 @@ def register_mcp_tools(mcp: FastMCP) -> None:
                 "result": normalized,
                 "error_source": "tool" if normalized["is_error"] else None,
             }
-            artifacts = (
-                Path(state.settings.output_guard_dir).expanduser()
-                if state.settings.output_guard_dir.strip()
-                else default_artifacts_dir(state.settings.index_db_path)
-            )
+            artifacts = output_guard_artifacts_dir(state.settings, state.settings.index_db_path)
             payload = apply_output_guard(
                 payload,
                 enabled=state.settings.output_guard_enabled,
@@ -356,6 +410,11 @@ def register_mcp_tools(mcp: FastMCP) -> None:
                 max_lines=state.settings.output_guard_max_lines,
                 artifacts_dir=artifacts,
                 call_id=call_id or "unknown",
+                requested_max_bytes=max_bytes,
+                requested_max_lines=max_lines,
+                max_bytes_ceiling=state.settings.output_guard_max_bytes_ceiling,
+                max_lines_ceiling=state.settings.output_guard_max_lines_ceiling,
+                force_spill=full_output,
             )
             return json.dumps(payload, ensure_ascii=False, default=str)
         except Exception as exc:
@@ -373,6 +432,45 @@ def register_mcp_tools(mcp: FastMCP) -> None:
                 },
                 ensure_ascii=False,
             )
+
+    @mcp.tool()
+    async def read_call_artifact(
+        artifact_id: str,
+        offset: int = 0,
+        max_lines: int = DEFAULT_ARTIFACT_MAX_LINES,
+        max_bytes: int = DEFAULT_ARTIFACT_MAX_BYTES,
+        grep: str | None = None,
+    ) -> str:
+        """Read a spilled call artifact (full output of a guarded call_server_tool result).
+
+        Returns JSON with ``text`` (page content), ``total_lines``, ``has_more``
+        and ``next_offset`` — page with ``offset`` until ``has_more`` is false.
+        With ``grep`` (regex) the response carries matching ``matches``
+        (line number + text) instead of a plain slice. The artifact lives on the
+        router host, so this tool is the supported way to reach the full result.
+        """
+        from mcp_router import http_server as hs
+
+        state = hs.state
+        artifacts = output_guard_artifacts_dir(state.settings, state.settings.index_db_path)
+        payload = read_artifact(
+            artifacts,
+            artifact_id,
+            offset=offset,
+            max_lines=max_lines,
+            max_bytes=max_bytes,
+            grep=grep,
+        )
+        return json.dumps(payload, ensure_ascii=False, default=str)
+
+    @mcp.tool()
+    async def list_call_artifacts(limit: int = DEFAULT_ARTIFACT_LIST_LIMIT) -> str:
+        """List spilled call artifacts (newest first): artifact_id, bytes, modified."""
+        from mcp_router import http_server as hs
+
+        state = hs.state
+        artifacts = output_guard_artifacts_dir(state.settings, state.settings.index_db_path)
+        return json.dumps(list_artifacts(artifacts, limit=limit), ensure_ascii=False, default=str)
 
     @mcp.tool(description=FEEDBACK_DESCRIPTION)
     async def feedback(

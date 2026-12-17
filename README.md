@@ -102,9 +102,18 @@ Change the published port with `HOST_PORT` in `.env` (mapping is `${HOST_PORT}:$
 | `HEALTH_PROBE_ENABLED` | `true` | Periodic downstream `tools/list` probes |
 | `HEALTH_QUARANTINE_ENABLED` | `true` | Mark/skip failed servers; block their calls |
 | `OUTPUT_GUARD_ENABLED` | `true` | Truncate huge `call_server_tool` results (WOR-1538) |
-| `OUTPUT_GUARD_MAX_BYTES` | `51200` | Max UTF-8 bytes returned inline (50 KiB) |
-| `OUTPUT_GUARD_MAX_LINES` | `2000` | Max lines returned inline |
+| `OUTPUT_GUARD_MAX_BYTES` | `51200` | Max UTF-8 bytes returned inline (50 KiB); per-call override via `call_server_tool(max_bytes=…)` |
+| `OUTPUT_GUARD_MAX_LINES` | `2000` | Max lines returned inline; per-call override via `call_server_tool(max_lines=…)` |
+| `OUTPUT_GUARD_MAX_BYTES_CEILING` | `1048576` | Hard ceiling for a per-call `max_bytes` override (1 MiB) |
+| `OUTPUT_GUARD_MAX_LINES_CEILING` | `50000` | Hard ceiling for a per-call `max_lines` override |
 | `OUTPUT_GUARD_DIR` | *(next to index)* | Full-result spill dir (`data/call_artifacts`) |
+
+Truncated results stay machine-readable: the inline payload is valid JSON with a
+`mcp_router_output_guard` marker (plus `result.truncated` / `result.truncation`
+and envelope `output_guard`), and the full body is readable through
+`read_call_artifact(artifact_id, offset, max_lines, max_bytes, grep)` —
+`list_call_artifacts()` enumerates spills. `call_server_tool(..., full_output=true)`
+spills without inlining the payload.
 
 ## Security (public host)
 

@@ -102,9 +102,18 @@ curl "http://localhost:${HOST_PORT:-8000}/health"
 | `HEALTH_PROBE_ENABLED` | `true` | Периодические `tools/list` к downstream |
 | `HEALTH_QUARANTINE_ENABLED` | `true` | Помечать/пропускать упавшие серверы; блокировать их вызовы |
 | `OUTPUT_GUARD_ENABLED` | `true` | Обрезать огромные ответы `call_server_tool` (WOR-1538) |
-| `OUTPUT_GUARD_MAX_BYTES` | `51200` | Макс. UTF-8 байт в ответе агенту (50 KiB) |
-| `OUTPUT_GUARD_MAX_LINES` | `2000` | Макс. число строк в ответе агенту |
+| `OUTPUT_GUARD_MAX_BYTES` | `51200` | Макс. UTF-8 байт в ответе агенту (50 KiB); per-call override `call_server_tool(max_bytes=…)` |
+| `OUTPUT_GUARD_MAX_LINES` | `2000` | Макс. число строк в ответе агенту; per-call override `call_server_tool(max_lines=…)` |
+| `OUTPUT_GUARD_MAX_BYTES_CEILING` | `1048576` | Жёсткий потолок для per-call override `max_bytes` (1 MiB) |
+| `OUTPUT_GUARD_MAX_LINES_CEILING` | `50000` | Жёсткий потолок для per-call override `max_lines` |
 | `OUTPUT_GUARD_DIR` | *(рядом с индексом)* | Каталог полного результата (`data/call_artifacts`) |
+
+Обрезанные ответы остаются машиночитаемыми: inline-payload — валидный JSON с маркером
+`mcp_router_output_guard` (плюс `result.truncated` / `result.truncation` и
+`output_guard` в конверте), а полное тело читается через
+`read_call_artifact(artifact_id, offset, max_lines, max_bytes, grep)` —
+`list_call_artifacts()` перечисляет артефакты. `call_server_tool(..., full_output=true)`
+сохраняет артефакт, не вставляя payload inline.
 
 ## Безопасность (публичный хост)
 

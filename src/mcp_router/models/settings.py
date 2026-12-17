@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     output_guard_enabled: bool = True
     output_guard_max_bytes: int = Field(default=50 * 1024, ge=1)  # 50 KiB
     output_guard_max_lines: int = Field(default=2000, ge=1)
+    # WOR-2028: ceilings for per-call max_bytes / max_lines overrides.
+    output_guard_max_bytes_ceiling: int = Field(default=1024 * 1024, ge=1)  # 1 MiB
+    output_guard_max_lines_ceiling: int = Field(default=50_000, ge=1)
     # Empty → data/call_artifacts next to INDEX_DB_PATH.
     output_guard_dir: str = ""
 

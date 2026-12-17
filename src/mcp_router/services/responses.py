@@ -17,6 +17,7 @@ FailureKind = Literal[
     "policy_denied",
     "server_unhealthy",
     "failure_backoff",
+    "invalid_arguments",
 ]
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -83,6 +84,10 @@ _FAILURE_HINTS: dict[FailureKind, tuple[str, str]] = {
         "See the 'failed Ns ago: reason' message and get_router_status.failure_backoff.",
         "Wait until the backoff window ends (or pick another server), then retry the call.",
     ),
+    "invalid_arguments": (
+        "Router rejected the call arguments (e.g. an out-of-range output guard budget).",
+        "Fix the arguments (max_bytes / max_lines must be >= 1) and retry the call.",
+    ),
 }
 
 
@@ -130,6 +135,7 @@ def failure_to_error_source(kind: FailureKind) -> ErrorSource:
         "policy_denied",
         "server_unhealthy",
         "failure_backoff",
+        "invalid_arguments",
     ):
         return "router"
     return "downstream"
