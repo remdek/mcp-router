@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 from typing import Any, cast
 
@@ -18,7 +19,20 @@ from mcp_router.transports import (
 
 logger = logging.getLogger(__name__)
 
-_TOOLS_LIST_REQUEST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+_REQUEST_ID_COUNTER = itertools.count(1)
+
+
+def _next_request_id() -> int:
+    """Unique JSON-RPC id per request on shared downstream MCP sessions.
+
+    A fixed id (previously 1/2) makes concurrent tools/call responses collide
+    in the session response-stream maps, losing one reply until client timeout.
+    """
+    return next(_REQUEST_ID_COUNTER)
+
+
+def _tools_list_request() -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": _next_request_id(), "method": "tools/list", "params": {}}
 
 # Browser MCP needs one Chromium/session across tools/call (WOR-874).
 _DEFAULT_PERSISTENT_STDIO = frozenset({"playwright", "chrome-devtools"})
@@ -194,7 +208,7 @@ class ServerManager:
         transport = self._get_transport(server_name)
         if not transport.is_connected:
             await transport.connect()
-        result = await transport.send_request(_TOOLS_LIST_REQUEST)
+        result = await transport.send_request(_tools_list_request())
         return cast(list[dict[str, Any]], result.get("tools", []))
 
     async def probe_server(self, server_name: str) -> None:
@@ -215,7 +229,7 @@ class ServerManager:
         transport = self._create_transport(config)
         try:
             await transport.connect()
-            await transport.send_request(_TOOLS_LIST_REQUEST)
+            await transport.send_request(_tools_list_request())
         finally:
             await transport.close()
 
@@ -266,7 +280,7 @@ class ServerManager:
 
         request = {
             "jsonrpc": "2.0",
-            "id": 2,
+            "id": _next_request_id(),
             "method": "tools/call",
             "params": {"name": tool_name, "arguments": arguments},
         }

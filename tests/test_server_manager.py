@@ -108,6 +108,33 @@ async def test_call_tool_passes_workspace_for_stdio() -> None:
     assert result == [{"type": "text", "text": "ok"}]
 
 
+
+async def test_call_tool_requests_use_unique_jsonrpc_ids() -> None:
+    manager = ServerManager()
+    manager.load_registry(
+        Registry(
+            mcp_servers={
+                "mock": McpServerConfig(name="mock", type="http", url="http://mock/mcp"),
+            }
+        )
+    )
+    transport = MagicMock()
+    transport.is_connected = True
+    seen_ids: list[object] = []
+
+    async def fake_send(request: dict[str, object], **kwargs: object) -> dict[str, object]:
+        seen_ids.append(request["id"])
+        return {"content": []}
+
+    transport.send_request = AsyncMock(side_effect=fake_send)
+
+    with patch.object(manager, "_create_transport", return_value=transport):
+        await manager.call_tool("mock", "tool_a", {})
+        await manager.call_tool("mock", "tool_b", {})
+
+    assert len(seen_ids) == 2
+    assert len(set(seen_ids)) == 2
+
 def test_browser_servers_default_to_persistent_session() -> None:
     manager = ServerManager()
     for name in ("playwright", "chrome-devtools"):
